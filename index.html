@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#0f1115">
+<title>直播</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📺</text></svg>">
+<script src="https://cdn.jsdelivr.net/npm/vue@3.5.13/dist/vue.global.prod.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.light.min.js"></script>
+<link rel="stylesheet" href="style.css?v=5">
+</head>
+<body>
+<div id="app" v-cloak>
+  <div class="app">
+    <main class="stage">
+      <div class="player">
+        <video ref="video" controls playsinline
+          @playing="onPlaying" @timeupdate="onTimeUpdate"
+          @waiting="onWaiting" @pause="onPause"></video>
+        <div v-if="toast" class="toast">{{ toast }}</div>
+        <div v-if="!current" class="overlay"><span>选择频道开始观看</span></div>
+        <button v-if="current && status === 'idle'" class="overlay dim resume" @click="play(current)">
+          <span class="big">▶</span>
+          <span>继续观看 {{ current.name }}</span>
+        </button>
+        <div v-if="current && status === 'loading'" class="overlay dim">
+          <div class="spinner"></div>
+          <span>{{ statusMsg || '加载中…' }}</span>
+          <span class="speed">{{ loadLine }}</span>
+          <span v-if="tooSlow" class="speed warn">源站下载速度低于视频码率，会持续卡顿</span>
+        </div>
+        <div v-if="current && showStats && status !== 'idle'" class="stats">
+          <div><b>实时</b>{{ stats.live ? fmtMbps(stats.live) + ' Mbps' : '—' }}</div>
+          <div><b>分片速度</b>{{ stats.mbps ? fmtMbps(stats.mbps) + ' Mbps' : '—' }}</div>
+          <div v-if="stats.need"><b>需要</b>{{ fmtMbps(stats.need) }} Mbps</div>
+          <div v-if="stats.est"><b>带宽估计</b>{{ fmtMbps(stats.est) }} Mbps</div>
+          <div v-if="stats.br"><b>码率</b>{{ fmtMbps(stats.br) }} Mbps</div>
+          <div><b>缓冲</b>{{ stats.buf.toFixed(1) }} s</div>
+          <div v-if="stats.res"><b>分辨率</b>{{ stats.res }}<template v-if="levelName"> ({{ levelName }}{{ quality === -1 ? ' 自动' : '' }})</template></div>
+          <div v-if="lineCount > 1"><b>线路</b>{{ line + 1 }} / {{ lineCount }}</div>
+          <div v-if="stats.total"><b>丢帧</b>{{ stats.dropped }} / {{ stats.total }}</div>
+        </div>
+        <div v-if="current && status === 'error'" class="overlay dim">
+          <span>{{ statusMsg }}</span>
+          <button class="btn" @click="play(current)">重试</button>
+        </div>
+      </div>
+
+      <div class="nowbar" v-if="current">
+        <img v-if="current.logo" :src="current.logo" alt="" referrerpolicy="no-referrer" @error="hideImg">
+        <div class="meta">
+          <div class="title">{{ current.name }}</div>
+          <div class="sub">{{ current.group }}</div>
+        </div>
+        <div class="actions">
+          <button class="btn ghost" title="上一个 (↑)" @click="step(-1)">‹</button>
+          <button class="btn ghost" title="下一个 (↓)" @click="step(1)">›</button>
+          <select v-if="levels.length > 1" class="sel" title="画质" :value="quality" @change="setQuality($event.target.value)">
+            <option :value="-1">自动</option>
+            <option v-for="l in levels" :key="l.index" :value="l.index">{{ l.label }}</option>
+          </select>
+          <button v-if="lineCount > 1" class="btn ghost" title="切换线路 (l)" @click="switchLine(1)">线路 {{ line + 1 }}/{{ lineCount }}</button>
+          <button class="btn ghost" :class="{ on: showStats }" title="网速/缓冲统计 (i)" @click="toggleStats">ⓘ</button>
+          <button class="btn ghost" :class="{ on: isFav(current) }" title="收藏" @click="toggleFav(current)">{{ isFav(current) ? '★' : '☆' }}</button>
+          <button class="btn" @click="play(current)">播放</button>
+        </div>
+      </div>
+    </main>
+
+    <aside class="side">
+      <div class="search"><input v-model="query" type="search" placeholder="搜索频道…"></div>
+      <nav class="groups">
+        <button v-for="g in groups" :key="g" class="chip" :class="{ active: g === group }" @click="group = g">{{ g }}</button>
+      </nav>
+      <div ref="listEl" class="list">
+        <div v-if="loading" class="hint">加载频道中…</div>
+        <div v-else-if="loadError" class="hint">
+          {{ loadError }}
+          <button class="btn" @click="reload">重试</button>
+        </div>
+        <div v-else-if="!filtered.length" class="hint">{{ group === FAV ? '还没有收藏，点 ☆ 收藏频道' : '没有匹配的频道' }}</div>
+        <div v-for="c in filtered" :key="keyOf(c)" class="ch" :class="{ active: isCur(c) }" @click="play(c)">
+          <div class="logo"><img v-if="c.logo" :src="c.logo" alt="" loading="lazy" referrerpolicy="no-referrer" @error="hideImg"></div>
+          <div class="name">{{ c.name }}<small v-if="group === ALL || group === FAV || query">{{ c.group }}</small><small v-if="c.urls.length > 1">{{ c.urls.length }} 线路</small></div>
+          <button class="fav" :class="{ on: isFav(c) }" @click.stop="toggleFav(c)">{{ isFav(c) ? '★' : '☆' }}</button>
+        </div>
+      </div>
+      <div class="foot">{{ filtered.length }} / {{ channels.length }} 个频道 · ↑↓ 切台 · i 统计</div>
+    </aside>
+  </div>
+</div>
+
+<script src="app.js?v=5"></script>
+</body>
+</html>
