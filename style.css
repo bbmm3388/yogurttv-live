@@ -99,6 +99,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 }
 .ch .logo img { max-width: 100%; max-height: 100%; object-fit: contain; }
 .ch .name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ch.dead .logo, .ch.dead .name { opacity: 0.45; }
+.ch .name small.bad { color: #e5746a; }
 .ch .name small { color: var(--muted); margin-left: 6px; font-size: 11px; }
 .fav { background: none; border: 0; color: var(--muted); font-size: 16px; padding: 2px 4px; opacity: 0.5; }
 .ch:hover .fav, .fav.on { opacity: 1; }

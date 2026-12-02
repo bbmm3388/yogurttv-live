@@ -3,6 +3,9 @@ const M3U_URL = "https://kb.t4tv.hz.cz/live.m3u";
 const { createApp, ref, computed, watch, nextTick, onMounted, onBeforeUnmount } = Vue;
 const FAV = "★ 收藏";
 const ALL = "全部";
+const RECENT = "最近";
+const RECENT_MAX = 10;
+const DEAD_TTL_MS = 30 * 60 * 1000;   // a failed channel stays marked this long
 
 const STALL_LIMIT_MS = 10000;   // one stall longer than this -> reconnect / next line
 const START_LIMIT_MS = 20000;   // never started within this -> reconnect / next line
@@ -97,20 +100,48 @@ createApp({
     const keyOf = (c) => `${c.group}|${c.name}`;
     const isCur = (c) => !!current.value && keyOf(c) === keyOf(current.value);
     const isFav = (c) => favs.value.has(keyOf(c));
+    const recent = ref(readLS("livetv.recent", []));          // channel keys, newest first
+    const dead = ref(readLS("livetv.dead", {}));              // key -> time of failure
+    const isDead = (c) => {
+      const t = dead.value[keyOf(c)];
+      return !!t && Date.now() - t < DEAD_TTL_MS;
+    };
+    function setDead(c, on) {
+      const k = keyOf(c);
+      const now = Date.now();
+      const d = {};
+      for (const [key, t] of Object.entries(dead.value)) if (now - t < DEAD_TTL_MS) d[key] = t;
+      if (on) d[k] = now; else if (!(k in d)) return;
+      else delete d[k];
+      dead.value = d;
+      writeLS("livetv.dead", d);
+    }
+    function addRecent(c) {
+      const k = keyOf(c);
+      if (recent.value[0] === k) return;
+      recent.value = [k, ...recent.value.filter((x) => x !== k)].slice(0, RECENT_MAX);
+      writeLS("livetv.recent", recent.value);
+    }
+
     const lineCount = computed(() => (current.value ? current.value.urls.length : 0));
 
     const groups = computed(() => {
       const seen = [];
       for (const c of channels.value) if (!seen.includes(c.group)) seen.push(c.group);
-      return [ALL, FAV, ...seen];
+      return [ALL, FAV, RECENT, ...seen];
     });
 
     const filtered = computed(() => {
       const q = query.value.trim().toLowerCase();
+      const match = (c) => !q || c.name.toLowerCase().includes(q);
+      if (group.value === RECENT) {
+        const byKey = new Map(channels.value.map((c) => [keyOf(c), c]));
+        return recent.value.map((k) => byKey.get(k)).filter((c) => c && match(c));
+      }
       return channels.value.filter((c) => {
         if (group.value === FAV && !isFav(c)) return false;
         if (group.value !== ALL && group.value !== FAV && c.group !== group.value) return false;
-        return !q || c.name.toLowerCase().includes(q);
+        return match(c);
       });
     });
 
@@ -207,7 +238,7 @@ createApp({
         el.src = url;
         tryPlay(el);
       } else {
-        return fail("当前浏览器不支持 HLS 播放");
+        return fail("当前浏览器不支持 HLS 播放", false);
       }
     }
 
@@ -259,6 +290,10 @@ createApp({
 
     function onPlaying() {
       status.value = "";
+      if (!played && current.value) {
+        addRecent(current.value);
+        setDead(current.value, false);
+      }
       played = true;
       stallStart = 0;
     }
@@ -398,7 +433,8 @@ createApp({
       fail(code ? `源站返回 ${code}，该频道暂时无法播放` : "播放失败，请换个频道试试");
     }
 
-    function fail(msg) {
+    function fail(msg, mark = true) {
+      if (mark && current.value) setDead(current.value, true);
       clearInterval(statTimer);
       status.value = "error";
       statusMsg.value = msg;
@@ -415,7 +451,13 @@ createApp({
       const list = filtered.value;
       if (!list.length) return;
       const i = list.findIndex(isCur);
-      play(list[(i + dir + list.length) % list.length]);
+      // skip channels marked unavailable, unless every one is
+      let j = i;
+      for (let n = 0; n < list.length; n++) {
+        j = (j + dir + list.length) % list.length;
+        if (!isDead(list[j])) break;
+      }
+      play(list[j]);
       nextTick(() => listEl.value && listEl.value.querySelector(".ch.active")?.scrollIntoView({ block: "nearest" }));
     }
 
@@ -457,7 +499,7 @@ createApp({
     });
 
     return {
-      FAV, ALL, channels, loading, loadError, group, query, current, status, statusMsg,
+      FAV, ALL, RECENT, isDead, channels, loading, loadError, group, query, current, status, statusMsg,
       video, listEl, groups, filtered, keyOf, isCur, isFav,
       reload, play, step, toggleFav, hideImg,
       stats, showStats, loadLine, tooSlow, fmtMbps, toggleStats,

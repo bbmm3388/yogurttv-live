@@ -8,14 +8,14 @@
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📺</text></svg>">
 <script src="https://cdn.jsdelivr.net/npm/vue@3.5.13/dist/vue.global.prod.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.light.min.js"></script>
-<link rel="stylesheet" href="style.css?v=5">
+<link rel="stylesheet" href="style.css?v=6">
 </head>
 <body>
 <div id="app" v-cloak>
   <div class="app">
     <main class="stage">
       <div class="player">
-        <video ref="video" controls playsinline
+        <video ref="video" :controls="status !== 'loading'" playsinline
           @playing="onPlaying" @timeupdate="onTimeUpdate"
           @waiting="onWaiting" @pause="onPause"></video>
         <div v-if="toast" class="toast">{{ toast }}</div>
@@ -79,10 +79,10 @@
           {{ loadError }}
           <button class="btn" @click="reload">重试</button>
         </div>
-        <div v-else-if="!filtered.length" class="hint">{{ group === FAV ? '还没有收藏，点 ☆ 收藏频道' : '没有匹配的频道' }}</div>
-        <div v-for="c in filtered" :key="keyOf(c)" class="ch" :class="{ active: isCur(c) }" @click="play(c)">
+        <div v-else-if="!filtered.length" class="hint">{{ group === FAV ? '还没有收藏，点 ☆ 收藏频道' : group === RECENT && !query ? '还没有观看记录' : '没有匹配的频道' }}</div>
+        <div v-for="c in filtered" :key="keyOf(c)" class="ch" :class="{ active: isCur(c), dead: isDead(c) }" :title="isDead(c) ? '最近播放失败，点击可重试' : ''" @click="play(c)">
           <div class="logo"><img v-if="c.logo" :src="c.logo" alt="" loading="lazy" referrerpolicy="no-referrer" @error="hideImg"></div>
-          <div class="name">{{ c.name }}<small v-if="group === ALL || group === FAV || query">{{ c.group }}</small><small v-if="c.urls.length > 1">{{ c.urls.length }} 线路</small></div>
+          <div class="name">{{ c.name }}<small v-if="group === ALL || group === FAV || group === RECENT || query">{{ c.group }}</small><small v-if="isDead(c)" class="bad">不可用</small><small v-if="c.urls.length > 1">{{ c.urls.length }} 线路</small></div>
           <button class="fav" :class="{ on: isFav(c) }" @click.stop="toggleFav(c)">{{ isFav(c) ? '★' : '☆' }}</button>
         </div>
       </div>
@@ -91,6 +91,6 @@
   </div>
 </div>
 
-<script src="app.js?v=5"></script>
+<script src="app.js?v=6"></script>
 </body>
 </html>
